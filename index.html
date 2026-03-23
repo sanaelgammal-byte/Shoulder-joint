@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shoulder Range of Motion Simulator</title>
+  <style>
+    :root{
+      --bg1:#eef5ff;
+      --bg2:#f8fbff;
+      --panel:#ffffff;
+      --text:#1f2937;
+      --muted:#5b6472;
+      --line:#d6deea;
+      --blue:#2563eb;
+      --green:#10b981;
+    }
+    * { box-sizing: border-box; }
+    body{
+      margin:0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: linear-gradient(180deg, var(--bg1), var(--bg2));
+      color: var(--text);
+    }
+    .wrap{
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1{
+      margin: 0 0 8px 0;
+      text-align:center;
+      font-size: 30px;
+    }
+    .subtitle{
+      text-align:center;
+      color: var(--muted);
+      margin-bottom: 18px;
+      line-height: 1.4;
+    }
+    .panel{
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 12px 30px rgba(31,41,55,0.08);
+    }
+    canvas{
+      width:100%;
+      height:auto;
+      display:block;
+      background: linear-gradient(180deg, #fbfdff 0%, #f2f7ff 100%);
+      border: 1px solid #dbe5f0;
+      border-radius: 16px;
+      cursor: pointer;
+    }
+    .controls{
+      display:flex;
+      flex-wrap:wrap;
+      gap:10px;
+      justify-content:center;
+      margin-top:16px;
+    }
+    button{
+      border:none;
+      border-radius:999px;
+      padding:10px 16px;
+      background:#eaf1fb;
+      color:var(--text);
+      cursor:pointer;
+      font-size:15px;
+      transition: background .2s ease, transform .08s ease;
+    }
+    button:hover{ background:#dde9fb; }
+    button:active{ transform:scale(0.98); }
+    .cards{
+      display:grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap:12px;
+      margin-top:16px;
+    }
+    .card{
+      border:1px solid var(--line);
+      border-radius:14px;
+      padding:14px;
+      background:#fbfdff;
+    }
+    .card h3{
+      margin:0 0 8px 0;
+      font-size:18px;
+    }
+    .card p{
+      margin:0;
+      color:var(--muted);
+      line-height:1.45;
+      font-size:14px;
+    }
+    .tag{
+      display:inline-block;
+      margin-top:10px;
+      padding:6px 10px;
+      border-radius:999px;
+      font-size:13px;
+      background:#eef4ff;
+      color:#1e40af;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Shoulder Range of Motion Simulator</h1>
+    <div class="subtitle">
+      Click the arm on either side to compare shoulder rotation before and after surgery.<br>
+    </div>
+
+    <div class="panel">
+      <canvas id="simCanvas" width="1100" height="620" aria-label="Shoulder range of motion simulator"></canvas>
+
+      <div class="controls">
+        <button id="playA">Play Before Surgery</button>
+        <button id="playB">Play After Surgery</button>
+        <button id="playBoth">Play Both</button>
+        <button id="reset">Reset</button>
+      </div>
+
+      <div class="cards">
+        <div class="card">
+          <h3>Arm A — Before Surgery</h3>
+          <p>Smaller shoulder range of motion and slower rotation. Designed to show limited movement around fixed shoulder joint.</p>
+          <span class="tag">Limited ROM • Slower</span>
+        </div>
+        <div class="card">
+          <h3>Arm B — After Surgery</h3>
+          <p>Larger shoulder range of motion and quicker rotation. Designed to show improved shoulder mobility after surgery.</p>
+          <span class="tag">Fuller ROM • Faster</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const simulators = [
+      {
+        id: 'A',
+        title: 'Before Surgery',
+        cx: 275,
+        cy: 300,
+        radius: 130,
+        minAngle: degToRad(-20),
+        maxAngle: degToRad(55),
+        speed: 0.028,
+        color: '#2563eb',
+        neutralAngle: degToRad(10),
+        angle: degToRad(10),
+        t: 0,
+        animating: false
+      },
+      {
+        id: 'B',
+        title: 'After Surgery',
+        cx: 780,
+        cy: 300,
+        radius: 130,
+        minAngle: degToRad(-140),
+        maxAngle: degToRad(110),
+        speed: 0.062,
+        color: '#10b981',
+        neutralAngle: degToRad(10),
+        angle: degToRad(10),
+        t: 0,
+        animating: false
+      }
+    ];
+
+    function degToRad(d){ return d * Math.PI / 180; }
+
+    function lerp(a, b, t){ return a + (b - a) * t; }
+
+    function drawRoundedBox(x, y, w, h, r, fill, stroke){
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill){
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke){
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+      }
+    }
+
+    function drawArcGuide(sim){
+      ctx.save();
+      ctx.strokeStyle = sim.color;
+      ctx.lineWidth = 6;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(sim.cx, sim.cy, sim.radius, sim.minAngle, sim.maxAngle);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      [sim.minAngle, sim.maxAngle].forEach(a => {
+        const x = sim.cx + Math.cos(a) * sim.radius;
+        const y = sim.cy + Math.sin(a) * sim.radius;
+        ctx.fillStyle = sim.color;
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    function drawTorso(sim){
+      ctx.save();
+
+      if (sim.id === 'A') {
+        ctx.beginPath();
+        ctx.rect(0, 0, 545, canvas.height);
+        ctx.clip();
+      }
+
+      const bodyShift = 0;
+
+      drawRoundedBox(sim.cx - 75 + bodyShift, sim.cy - 30, 180, 60, 26, '#dbe7f6', '#bccbdd');
+
+      ctx.fillStyle = '#ead7c5';
+      ctx.strokeStyle = '#d3b9a1';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sim.cx - 112 + bodyShift, sim.cy, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#6b7280';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sim.cx, sim.cy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function shade(hex, percent){
+      const num = parseInt(hex.slice(1), 16);
+      let r = (num >> 16) + percent;
+      let g = ((num >> 8) & 0x00FF) + percent;
+      let b = (num & 0x0000FF) + percent;
+      r = Math.max(Math.min(255, r), 0);
+      g = Math.max(Math.min(255, g), 0);
+      b = Math.max(Math.min(255, b), 0);
+      return "#" + (r << 16 | g << 8 | b).toString(16).padStart(6, '0');
+    }
+
+    function drawArm(sim){
+      const armLen = 145;
+      const forearmLen = 120;
+      const upperX = sim.cx + Math.cos(sim.angle) * armLen;
+      const upperY = sim.cy + Math.sin(sim.angle) * armLen;
+
+      ctx.save();
+
+      if (sim.id === 'A') {
+        ctx.beginPath();
+        ctx.rect(0, 0, 545, canvas.height);
+        ctx.clip();
+      }
+
+      ctx.strokeStyle = sim.color;
+      ctx.lineWidth = 20;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sim.cx, sim.cy);
+      ctx.lineTo(upperX, upperY);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#6b7280';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(upperX, upperY, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const handX = upperX + Math.cos(sim.angle) * forearmLen;
+      const handY = upperY + Math.sin(sim.angle) * forearmLen;
+
+      ctx.strokeStyle = shade(sim.color, -15);
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.moveTo(upperX, upperY);
+      ctx.lineTo(handX, handY);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ead7c5';
+      ctx.beginPath();
+      ctx.arc(handX, handY, 11, 0, Math.PI * 2);
+      ctx.fill();
+
+      const hintX = sim.cx + Math.cos(sim.angle) * (armLen * 0.62);
+      const hintY = sim.cy + Math.sin(sim.angle) * (armLen * 0.62);
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.beginPath();
+      ctx.arc(hintX, hintY, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 13px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Click', hintX, hintY + 0.5);
+
+      ctx.restore();
+    }
+
+    function drawLabel(sim){
+      const boxW = 290;
+      const boxH = 50;
+      const boxX = sim.cx - boxW / 2;
+      const boxY = 34;
+
+      ctx.lineWidth = 2;
+      drawRoundedBox(boxX, boxY, boxW, boxH, 14, 'rgba(255,255,255,0.95)', sim.color);
+
+      ctx.fillStyle = '#1f2937';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 22px Arial';
+      ctx.fillText(⁠ Arm ${sim.id} — ${sim.title} ⁠, sim.cx, boxY + boxH / 2 + 2);
+
+      ctx.font = '15px Arial';
+      ctx.fillStyle = '#526071';
+      const romText = sim.id === 'A' ? 'Small ROM • Slower rotation' : 'Large ROM • Faster rotation';
+      ctx.fillText(romText, sim.cx, 95);
+    }
+
+    function drawInstructionBox(){
+      drawRoundedBox(265, 540, 570, 50, 16, 'rgba(255,255,255,0.94)', '#dbe5f0');
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 18px Arial';
+      ctx.fillStyle = '#1f2937';
+      ctx.fillText('Click each arm to animate shoulder rotation', 550, 562);
+      ctx.font = '15px Arial';
+      ctx.fillStyle = '#5b6472';
+    }
+
+    function render(){
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(550, 40);
+      ctx.lineTo(550, 520);
+      ctx.stroke();
+
+      simulators.forEach(sim => {
+        drawArcGuide(sim);
+        drawTorso(sim);
+        drawArm(sim);
+        drawLabel(sim);
+      });
+
+      drawInstructionBox();
+    }
+
+    function animate(){
+      let keepGoing = false;
+
+      simulators.forEach(sim => {
+        if (sim.animating){
+          sim.t += sim.speed;
+          const phase = (Math.sin(sim.t) + 1) / 2;
+          sim.angle = lerp(sim.minAngle, sim.maxAngle, phase);
+          keepGoing = true;
+
+          if (sim.t >= Math.PI * 4){
+            sim.animating = false;
+            sim.t = 0;
+            sim.angle = sim.neutralAngle;
+          }
+        }
+      });
+
+      render();
+      if (keepGoing) requestAnimationFrame(animate);
+    }
+
+    function play(id){
+      const sim = simulators.find(s => s.id === id);
+      if (!sim) return;
+      sim.animating = true;
+      sim.t = 0;
+      animate();
+    }
+
+    function playBoth(){
+      simulators.forEach(sim => {
+        sim.animating = true;
+        sim.t = 0;
+      });
+      animate();
+    }
+
+    function resetAll(){
+      simulators.forEach(sim => {
+        sim.animating = false;
+        sim.t = 0;
+        sim.angle = sim.neutralAngle;
+      });
+      render();
+    }
+
+    function pointToSegmentDistance(px, py, x1, y1, x2, y2){
+      const A = px - x1;
+      const B = py - y1;
+      const C = x2 - x1;
+      const D = y2 - y1;
+
+      const dot = A * C + B * D;
+      const lenSq = C * C + D * D;
+      let param = -1;
+      if (lenSq !== 0) param = dot / lenSq;
+
+      let xx, yy;
+      if (param < 0){
+        xx = x1; yy = y1;
+      } else if (param > 1){
+        xx = x2; yy = y2;
+      } else {
+        xx = x1 + param * C;
+        yy = y1 + param * D;
+      }
+
+      const dx = px - xx;
+      const dy = py - yy;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    function hitTestArm(mx, my, sim){
+      const armLen = 145;
+      const endX = sim.cx + Math.cos(sim.angle) * armLen;
+      const endY = sim.cy + Math.sin(sim.angle) * armLen;
+      const d = pointToSegmentDistance(mx, my, sim.cx, sim.cy, endX, endY);
+      return d < 28;
+    }
+
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const mx = (e.clientX - rect.left) * scaleX;
+      const my = (e.clientY - rect.top) * scaleY;
+
+      for (const sim of simulators){
+        if (hitTestArm(mx, my, sim)){
+          play(sim.id);
+          return;
+        }
+      }
+    });
+
+    document.getElementById('playA').addEventListener('click', () => play('A'));
+    document.getElementById('playB').addEventListener('click', () => play('B'));
+    document.getElementById('playBoth').addEventListener('click', playBoth);
+    document.getElementById('reset').addEventListener('click', resetAll);
+
+    render();
+  </script>
+</body>
+</html>
